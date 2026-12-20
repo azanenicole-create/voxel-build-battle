@@ -1,0 +1,1980 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voxel Build Battle 3D — 100 Categories</title>
+    <!-- Tailwind CSS for clean HUD and modals -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 loaded via standard script tag (zero ES module errors) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- PeerJS for serverless multiplayer over WebRTC (works free on GitHub Pages) -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;600;700&display=swap');
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background: #7dd3fc;
+        }
+
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .game-title-font {
+            font-family: 'Fredoka', sans-serif;
+        }
+
+        /* Center crosshair */
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 22px;
+            height: 22px;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 20;
+        }
+        #crosshair::before, #crosshair::after {
+            content: '';
+            position: absolute;
+            background: rgba(255, 255, 255, 0.95);
+            box-shadow: 0 0 4px rgba(0, 0, 0, 0.75);
+            border-radius: 2px;
+        }
+        #crosshair::before {
+            top: 9px; left: 0; width: 22px; height: 4px;
+        }
+        #crosshair::after {
+            left: 9px; top: 0; width: 4px; height: 22px;
+        }
+
+        /* Hotbar slot transitions */
+        .hotbar-slot {
+            transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+        }
+        .hotbar-slot.active {
+            transform: translateY(-6px) scale(1.08);
+            border-color: #facc15;
+            box-shadow: 0 0 18px rgba(250, 204, 21, 0.75);
+        }
+
+        /* Gentle bounce for flying indicator */
+        @keyframes floatPulse {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-3px); }
+        }
+        .fly-badge {
+            animation: floatPulse 1.8s ease-in-out infinite;
+        }
+
+        .game-btn {
+            transition: transform 0.12s ease, box-shadow 0.12s ease;
+        }
+        .game-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+        }
+        .game-btn:active {
+            transform: translateY(0px);
+        }
+
+        /* Custom subtle scrollbar for modals */
+        .nice-scroll::-webkit-scrollbar {
+            width: 8px;
+        }
+        .nice-scroll::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.4);
+            border-radius: 8px;
+        }
+        .nice-scroll::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.5);
+            border-radius: 8px;
+        }
+    </style>
+</head>
+<body class="relative">
+    <!-- 3D WebGL Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Center Crosshair -->
+    <div id="crosshair" class="hidden"></div>
+
+    <!-- Top HUD Bar -->
+    <div id="hud-top" class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-start justify-between gap-2 pointer-events-none hidden">
+        <!-- Category, Timer & Block Count -->
+        <div class="bg-slate-900/85 backdrop-blur-md text-white rounded-2xl px-3.5 py-2 border border-white/15 shadow-xl flex flex-wrap items-center gap-3 sm:gap-4 pointer-events-auto">
+            <div>
+                <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold flex items-center gap-1.5">
+                    <span>Theme</span>
+                    <span id="hud-category-num" class="bg-sky-500/30 text-sky-200 px-1.5 py-0.2 rounded-full text-[9px]">#1/100</span>
+                    <span id="hud-net-badge" class="bg-emerald-500/25 text-emerald-200 px-2 py-0.2 rounded-full text-[9px] border border-emerald-400/30">SOLO</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <div id="hud-category" class="game-title-font text-lg sm:text-2xl font-bold text-yellow-300 leading-tight">Castle</div>
+                    <button id="random-cat-btn" class="game-btn bg-slate-700/90 hover:bg-slate-600 text-white text-xs font-bold px-2 py-1 rounded-lg border border-white/15 cursor-pointer" title="Pick Random Category">
+                        🎲
+                    </button>
+                    <button id="browse-cat-btn" class="game-btn bg-indigo-600/90 hover:bg-indigo-500 text-white text-[11px] font-bold px-2 py-1 rounded-lg border border-indigo-300/40 cursor-pointer" title="Browse all 100 categories">
+                        100 List
+                    </button>
+                </div>
+            </div>
+            <div class="h-9 w-px bg-white/20 hidden sm:block"></div>
+            <div>
+                <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">Time Left</div>
+                <div id="hud-timer" class="game-title-font text-lg sm:text-2xl font-bold tabular-nums leading-tight">05:00</div>
+            </div>
+            <div class="h-9 w-px bg-white/20 hidden md:block"></div>
+            <div class="hidden md:block">
+                <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">Your Blocks</div>
+                <div id="hud-blocks" class="game-title-font text-xl font-bold text-emerald-300 leading-tight">0</div>
+            </div>
+        </div>
+
+        <!-- Right Controls: Flight Status & Judge Now Button -->
+        <div class="flex flex-col items-end gap-2 pointer-events-auto">
+            <div class="flex items-center gap-2">
+                <div id="flight-indicator" class="hidden fly-badge bg-sky-500/90 text-white text-xs font-extrabold px-3 py-1.5 rounded-full border border-sky-200 shadow-lg">
+                    FLYING (Space/Shift • F to land)
+                </div>
+                <button id="judge-now-btn" class="game-btn bg-gradient-to-b from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 font-extrabold text-xs sm:text-sm px-4 py-2 rounded-xl border-2 border-amber-200 shadow-xl cursor-pointer">
+                    Judge Now
+                </button>
+            </div>
+            <!-- Hold-Space Flight Charge Bar -->
+            <div id="fly-charge-wrap" class="hidden bg-slate-900/85 px-3 py-1.5 rounded-xl border border-sky-400/50 shadow-lg w-48">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-sky-300 mb-1">Hold Space to Fly...</div>
+                <div class="w-full h-2 bg-slate-700 rounded-full overflow-hidden">
+                    <div id="fly-charge-bar" class="h-full bg-gradient-to-r from-sky-400 to-yellow-300 w-0"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom Helper Tip -->
+    <div id="hud-tip" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none hidden">
+        <div class="bg-slate-900/70 backdrop-blur-sm text-white/90 text-[11px] sm:text-xs font-semibold px-3.5 py-1 rounded-full border border-white/15 whitespace-nowrap">
+            WASD Move • Drag/Mouse Look • L-Click/Q Break • R-Click/E Place • Hold Space (1.4s) Fly • B Colors
+        </div>
+    </div>
+
+    <!-- 9-Block Voxel Hotbar + Colors Button -->
+    <div id="hud-hotbar" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 hidden">
+        <div class="bg-slate-900/85 backdrop-blur-md p-2 rounded-2xl border border-white/20 shadow-2xl flex items-center gap-1.5 sm:gap-2">
+            <div id="hotbar-slots" class="flex items-center gap-1.5 sm:gap-2"></div>
+            <div class="h-8 w-px bg-white/20 mx-0.5"></div>
+            <button id="open-palette-btn" class="game-btn h-11 sm:h-12 px-3 rounded-xl border-2 border-fuchsia-300/70 bg-gradient-to-b from-fuchsia-500 to-purple-700 hover:from-fuchsia-400 hover:to-purple-600 text-white font-bold text-xs flex flex-col items-center justify-center leading-tight cursor-pointer shadow-lg" title="More Colors (B or Tab)">
+                <span>Colors</span>
+                <span class="text-[9px] text-fuchsia-100 opacity-90">[B]</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- 100 Categories Browser Modal -->
+    <div id="category-modal" class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="bg-slate-900/95 text-white rounded-3xl p-5 sm:p-6 max-w-3xl w-full border-2 border-sky-400/70 shadow-2xl max-h-[88vh] flex flex-col">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <div>
+                    <h3 class="game-title-font text-2xl sm:text-3xl font-bold text-sky-300">
+                        100 Build Categories
+                    </h3>
+                    <p class="text-xs text-slate-300">Click any category to immediately start building it with all 3 AI bots!</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="modal-random-cat-btn" class="game-btn bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold px-3 py-2 rounded-xl text-xs cursor-pointer">
+                        🎲 Random
+                    </button>
+                    <button id="close-cat-modal-btn" class="game-btn bg-slate-700 hover:bg-slate-600 text-white font-bold px-3.5 py-2 rounded-xl border border-white/20 text-xs cursor-pointer">
+                        Close
+                    </button>
+                </div>
+            </div>
+            <input id="cat-search" type="text" placeholder="Search 100 categories (e.g. Dragon, Castle, Pizza)..." class="w-full px-3.5 py-2 mb-3 rounded-xl bg-slate-800 border border-white/15 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-sky-400">
+            <div id="cat-list-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 overflow-y-auto nice-scroll pr-1"></div>
+        </div>
+    </div>
+
+    <!-- 26 Color Block Palette Modal -->
+    <div id="palette-modal" class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="bg-slate-900/95 text-white rounded-3xl p-5 sm:p-6 max-w-2xl w-full border-2 border-fuchsia-400/70 shadow-2xl max-h-[85vh] flex flex-col">
+            <div class="flex items-center justify-between gap-2 mb-3">
+                <div>
+                    <h3 class="game-title-font text-2xl font-bold text-fuchsia-300">26 Color Blocks</h3>
+                    <p class="text-xs text-slate-300">Click a block to put it in Hotbar Slot <span id="palette-active-slot" class="text-yellow-300 font-bold">1</span></p>
+                </div>
+                <button id="close-palette-btn" class="game-btn bg-slate-700 hover:bg-slate-600 text-white font-bold px-3.5 py-2 rounded-xl border border-white/20 text-xs cursor-pointer">
+                    Close
+                </button>
+            </div>
+            <div id="palette-grid" class="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-2.5 overflow-y-auto nice-scroll pr-1"></div>
+        </div>
+    </div>
+
+    <!-- Judge Showcase Banner -->
+    <div id="judge-banner" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 hidden pointer-events-none">
+        <div class="bg-slate-900/90 backdrop-blur-md text-white px-6 py-3 rounded-2xl border-2 border-amber-400 shadow-2xl text-center">
+            <div class="text-[10px] uppercase tracking-widest text-amber-300 font-bold">Judge Bot Reviewing</div>
+            <div id="judge-banner-name" class="game-title-font text-2xl font-bold text-white">YOU — 90/100 pts</div>
+            <div id="judge-banner-comment" class="text-xs text-sky-200 mt-0.5">""</div>
+        </div>
+    </div>
+
+    <!-- Final Scoreboard Modal -->
+    <div id="scoreboard-modal" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="bg-slate-900/95 text-white rounded-3xl p-5 sm:p-6 max-w-2xl w-full border-2 border-amber-400 shadow-2xl max-h-[88vh] flex flex-col">
+            <div class="text-center mb-4">
+                <div class="text-xs uppercase tracking-widest text-amber-300 font-bold">Match Complete</div>
+                <h2 class="game-title-font text-3xl sm:text-4xl font-bold text-yellow-300">Final Results</h2>
+                <div id="scoreboard-theme" class="text-sm text-sky-300 font-semibold mt-0.5"></div>
+            </div>
+            <div id="scoreboard-list" class="space-y-2.5 overflow-y-auto nice-scroll pr-1 mb-4"></div>
+            <button id="play-again-btn" class="game-btn w-full bg-gradient-to-b from-emerald-400 to-green-600 hover:from-emerald-300 hover:to-green-500 text-slate-950 font-extrabold text-base py-3 rounded-2xl border-2 border-emerald-200 cursor-pointer">
+                Play Again
+            </button>
+        </div>
+    </div>
+
+    <!-- Start Overlay & Multiplayer Lobby -->
+    <div id="overlay" class="fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div class="bg-slate-900/94 text-white rounded-3xl p-5 sm:p-7 max-w-xl w-full border-2 border-sky-400/60 shadow-2xl text-center max-h-[92vh] overflow-y-auto nice-scroll">
+            <div class="inline-block bg-sky-500/20 text-sky-300 text-xs font-bold uppercase tracking-widest px-3 py-1 rounded-full mb-2 border border-sky-400/30">
+                100 Categories • Solo or PeerJS Multiplayer
+            </div>
+            <h1 class="game-title-font text-3xl sm:text-5xl font-bold bg-gradient-to-r from-yellow-300 via-amber-300 to-sky-300 bg-clip-text text-transparent mb-1.5">
+                Voxel Build Battle
+            </h1>
+            <p class="text-slate-300 text-xs sm:text-sm mb-4">
+                Build in <span class="text-yellow-300 font-bold">5 minutes</span> across <span class="text-sky-300 font-bold">100 categories</span>! Play solo vs 3 bots or invite friends with a free Room Code.
+            </p>
+
+            <!-- Player Name Input -->
+            <div class="mb-3 text-left">
+                <label for="player-name-input" class="block text-[11px] font-bold uppercase tracking-wider text-sky-300 mb-1">Your Builder Name</label>
+                <input id="player-name-input" type="text" maxlength="16" value="Player" placeholder="Enter your name..." class="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-white/15 text-sm font-semibold text-white placeholder-slate-400 focus:outline-none focus:border-sky-400">
+            </div>
+
+            <!-- Main Lobby Actions -->
+            <div id="lobby-main-view" class="space-y-2.5 mb-4">
+                <button id="start-btn" class="game-btn w-full bg-gradient-to-b from-emerald-400 to-green-600 hover:from-emerald-300 hover:to-green-500 text-slate-950 font-extrabold text-base sm:text-lg py-3 rounded-2xl border-2 border-emerald-200 shadow-xl cursor-pointer">
+                    Play Solo (vs 3 Bots)
+                </button>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button id="host-room-btn" class="game-btn bg-gradient-to-b from-sky-400 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white font-extrabold text-sm py-2.5 rounded-xl border border-sky-200/70 shadow-lg cursor-pointer">
+                        Host Room
+                    </button>
+                    <div class="flex gap-1.5">
+                        <input id="join-code-input" type="text" maxlength="8" placeholder="VB-1234" class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-slate-800 border border-white/20 text-sm font-bold uppercase text-white placeholder-slate-400 focus:outline-none focus:border-amber-400">
+                        <button id="join-room-btn" class="game-btn bg-gradient-to-b from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 font-extrabold text-xs sm:text-sm px-3.5 py-2 rounded-xl border border-amber-200 cursor-pointer whitespace-nowrap">
+                            Join
+                        </button>
+                    </div>
+                </div>
+                <div id="lobby-error" class="hidden text-xs font-semibold text-rose-300 bg-rose-500/15 border border-rose-400/30 rounded-xl px-3 py-1.5"></div>
+            </div>
+
+            <!-- Active Room Lobby Panel (shown when Hosting or Joined) -->
+            <div id="lobby-room-view" class="hidden bg-slate-800/85 rounded-2xl p-3.5 mb-4 border border-sky-400/40 text-left">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                    <div>
+                        <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold" id="room-role-label">Hosting Room</div>
+                        <div id="room-code-display" class="game-title-font text-2xl font-bold text-yellow-300 tracking-wider">VB-0000</div>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <button id="copy-code-btn" class="game-btn bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-white/20 cursor-pointer">
+                            Copy Code
+                        </button>
+                        <button id="leave-room-btn" class="game-btn bg-rose-600/80 hover:bg-rose-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer">
+                            Leave
+                        </button>
+                    </div>
+                </div>
+                <div id="room-slots-list" class="grid grid-cols-2 gap-2 mb-3"></div>
+                <button id="host-start-game-btn" class="game-btn w-full bg-gradient-to-b from-emerald-400 to-green-600 hover:from-emerald-300 hover:to-green-500 text-slate-950 font-extrabold text-sm py-2.5 rounded-xl border border-emerald-200 cursor-pointer">
+                    Start Multiplayer Match
+                </button>
+                <div id="client-waiting-msg" class="hidden text-center text-xs font-semibold text-sky-200 py-1.5">
+                    Connected! Waiting for the Host to start the match...
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-1.5 text-left text-[11px] bg-slate-800/75 rounded-2xl p-3 border border-white/10">
+                <div><span class="text-yellow-300 font-bold">WASD</span> — Walk / Fly</div>
+                <div><span class="text-yellow-300 font-bold">Mouse / Drag</span> — Look Around</div>
+                <div><span class="text-yellow-300 font-bold">Hold Space (1.4s)</span> — Fly Mode</div>
+                <div><span class="text-yellow-300 font-bold">Shift / F</span> — Fly Down / Land</div>
+                <div><span class="text-yellow-300 font-bold">L-Click / Q</span> — Break Block</div>
+                <div><span class="text-yellow-300 font-bold">R-Click / E</span> — Place Block</div>
+                <div class="col-span-2 text-center pt-1 border-t border-white/10 text-sky-200">
+                    <span class="text-yellow-300 font-bold">1–9 / Scroll</span> — Hotbar • <span class="text-fuchsia-300 font-bold">B / Tab</span> — 26 Color Blocks
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /* =====================================================================
+           CONFIGURATION & CONSTANTS
+           ===================================================================== */
+        const PLOT_SIZE = 10;
+        const MAX_BUILD_HEIGHT = 16;
+        const ROUND_DURATION = 300; // 5 minutes
+        const FLY_HOLD_DURATION = 1.4; // seconds to hold Space to fly
+
+        // 26 Vibrant Voxel Color Blocks
+        const BLOCK_TYPES = [
+            { id: 'stone',     name: 'Stone',      color: 0x94a3b8, hex: '#94a3b8' },
+            { id: 'wood',      name: 'Wood',       color: 0xa16207, hex: '#a16207' },
+            { id: 'brown',     name: 'Brown',      color: 0x78350f, hex: '#78350f' },
+            { id: 'grass',     name: 'Grass',      color: 0x22c55e, hex: '#22c55e' },
+            { id: 'leaf',      name: 'Leaves',     color: 0x15803d, hex: '#15803d' },
+            { id: 'brick',     name: 'Brick',      color: 0xc2410c, hex: '#c2410c' },
+            { id: 'glass',     name: 'Glass',      color: 0x7dd3fc, hex: '#7dd3fc', transparent: true, opacity: 0.58 },
+            { id: 'white',     name: 'White',      color: 0xf8fafc, hex: '#f8fafc' },
+            { id: 'lightgray', name: 'Light Gray', color: 0xcbd5e1, hex: '#cbd5e1' },
+            { id: 'darkgray',  name: 'Dark Gray',  color: 0x475569, hex: '#475569' },
+            { id: 'black',     name: 'Black',      color: 0x0f172a, hex: '#0f172a' },
+            { id: 'redwool',   name: 'Red',        color: 0xef4444, hex: '#ef4444' },
+            { id: 'crimson',   name: 'Crimson',    color: 0xbe123c, hex: '#be123c' },
+            { id: 'orange',    name: 'Orange',     color: 0xf97316, hex: '#f97316' },
+            { id: 'yellow',    name: 'Yellow',     color: 0xfde047, hex: '#fde047' },
+            { id: 'gold',      name: 'Gold',       color: 0xfacc15, hex: '#facc15' },
+            { id: 'lime',      name: 'Lime',       color: 0x84cc16, hex: '#84cc16' },
+            { id: 'green',     name: 'Green',      color: 0x16a34a, hex: '#16a34a' },
+            { id: 'emerald',   name: 'Emerald',    color: 0x10b981, hex: '#10b981' },
+            { id: 'cyan',      name: 'Cyan',       color: 0x06b6d4, hex: '#06b6d4' },
+            { id: 'skyblue',   name: 'Sky Blue',   color: 0x38bdf8, hex: '#38bdf8' },
+            { id: 'bluewool',  name: 'Blue',       color: 0x2563eb, hex: '#2563eb' },
+            { id: 'indigo',    name: 'Indigo',     color: 0x4f46e5, hex: '#4f46e5' },
+            { id: 'purple',    name: 'Purple',     color: 0x9333ea, hex: '#9333ea' },
+            { id: 'magenta',   name: 'Magenta',    color: 0xd946ef, hex: '#d946ef' },
+            { id: 'pink',      name: 'Pink',       color: 0xf472b6, hex: '#f472b6' }
+        ];
+
+        // 100 Unique Build Categories (each mapped to an archetype & themed color palette)
+        const CATEGORIES = [
+            // Architecture & Places (1–22)
+            { name: 'Castle',         type: 'tower',    preferred: ['stone', 'lightgray', 'gold', 'crimson', 'bluewool', 'purple'] },
+            { name: 'House',          type: 'house',    preferred: ['wood', 'brick', 'white', 'glass', 'grass', 'brown'] },
+            { name: 'Treehouse',      type: 'tree',     preferred: ['wood', 'brown', 'leaf', 'lime', 'green', 'glass'] },
+            { name: 'Wizard Tower',   type: 'tower',    preferred: ['purple', 'indigo', 'magenta', 'gold', 'stone', 'glass'] },
+            { name: 'Lighthouse',     type: 'tower',    preferred: ['white', 'redwool', 'crimson', 'gold', 'glass', 'cyan'] },
+            { name: 'Pyramid',        type: 'pyramid',  preferred: ['yellow', 'gold', 'orange', 'brown', 'stone', 'white'] },
+            { name: 'Haunted House',  type: 'house',    preferred: ['darkgray', 'black', 'purple', 'brown', 'orange', 'glass'] },
+            { name: 'Ninja Dojo',     type: 'house',    preferred: ['crimson', 'black', 'wood', 'white', 'gold', 'darkgray'] },
+            { name: 'Skyscraper',     type: 'tower',    preferred: ['glass', 'skyblue', 'lightgray', 'darkgray', 'white', 'cyan'] },
+            { name: 'Pagoda',         type: 'tower',    preferred: ['crimson', 'redwool', 'wood', 'gold', 'black', 'white'] },
+            { name: 'Igloo',          type: 'dome',     preferred: ['white', 'skyblue', 'cyan', 'lightgray', 'glass', 'bluewool'] },
+            { name: 'Bridge',         type: 'arch',     preferred: ['stone', 'wood', 'lightgray', 'brick', 'cyan', 'brown'] },
+            { name: 'Barn',           type: 'house',    preferred: ['redwool', 'crimson', 'white', 'wood', 'brown', 'yellow'] },
+            { name: 'Windmill',       type: 'tower',    preferred: ['white', 'wood', 'brown', 'redwool', 'yellow', 'stone'] },
+            { name: 'Bakery',         type: 'house',    preferred: ['pink', 'white', 'orange', 'yellow', 'brown', 'glass'] },
+            { name: 'Library',        type: 'house',    preferred: ['wood', 'brown', 'brick', 'white', 'gold', 'glass'] },
+            { name: 'School',         type: 'house',    preferred: ['brick', 'white', 'yellow', 'redwool', 'glass', 'stone'] },
+            { name: 'Hospital',       type: 'tower',    preferred: ['white', 'redwool', 'cyan', 'glass', 'lightgray', 'skyblue'] },
+            { name: 'Stadium',        type: 'ring',     preferred: ['green', 'lime', 'white', 'stone', 'bluewool', 'redwool'] },
+            { name: 'Arcade',         type: 'house',    preferred: ['magenta', 'purple', 'cyan', 'black', 'yellow', 'pink'] },
+            { name: 'Fountain',       type: 'ring',     preferred: ['stone', 'white', 'cyan', 'skyblue', 'bluewool', 'glass'] },
+            { name: 'Tent',           type: 'pyramid',  preferred: ['orange', 'yellow', 'green', 'redwool', 'white', 'brown'] },
+
+            // Vehicles & Space (23–40)
+            { name: 'Spaceship',      type: 'ship',     preferred: ['white', 'stone', 'glass', 'cyan', 'indigo', 'orange'] },
+            { name: 'Rocket',         type: 'tower',    preferred: ['white', 'redwool', 'crimson', 'orange', 'yellow', 'glass'] },
+            { name: 'UFO',            type: 'ufo',      preferred: ['darkgray', 'lightgray', 'glass', 'lime', 'cyan', 'magenta'] },
+            { name: 'Pirate Ship',    type: 'ship',     preferred: ['brown', 'wood', 'black', 'white', 'gold', 'bluewool'] },
+            { name: 'Submarine',      type: 'vehicle',  preferred: ['yellow', 'gold', 'black', 'glass', 'cyan', 'bluewool'] },
+            { name: 'Helicopter',     type: 'vehicle',  preferred: ['redwool', 'darkgray', 'glass', 'yellow', 'black', 'white'] },
+            { name: 'Airplane',       type: 'ship',     preferred: ['white', 'skyblue', 'bluewool', 'glass', 'redwool', 'lightgray'] },
+            { name: 'Sailboat',       type: 'ship',     preferred: ['white', 'wood', 'brown', 'bluewool', 'cyan', 'redwool'] },
+            { name: 'Hot Air Balloon',type: 'dome',     preferred: ['redwool', 'orange', 'yellow', 'magenta', 'purple', 'wood'] },
+            { name: 'Train',          type: 'vehicle',  preferred: ['black', 'redwool', 'darkgray', 'gold', 'white', 'brown'] },
+            { name: 'Car',            type: 'vehicle',  preferred: ['redwool', 'bluewool', 'yellow', 'black', 'glass', 'lightgray'] },
+            { name: 'Fire Truck',     type: 'vehicle',  preferred: ['redwool', 'crimson', 'white', 'yellow', 'black', 'glass'] },
+            { name: 'Police Car',     type: 'vehicle',  preferred: ['black', 'white', 'bluewool', 'redwool', 'glass', 'lightgray'] },
+            { name: 'Monster Truck',  type: 'vehicle',  preferred: ['green', 'lime', 'orange', 'black', 'yellow', 'darkgray'] },
+            { name: 'Tank',           type: 'vehicle',  preferred: ['green', 'darkgray', 'brown', 'black', 'lime', 'stone'] },
+            { name: 'Tractor',        type: 'vehicle',  preferred: ['green', 'lime', 'yellow', 'black', 'redwool', 'darkgray'] },
+            { name: 'Time Machine',   type: 'ufo',      preferred: ['cyan', 'purple', 'gold', 'glass', 'indigo', 'magenta'] },
+            { name: 'Mech',           type: 'statue',   preferred: ['darkgray', 'lightgray', 'orange', 'cyan', 'redwool', 'black'] },
+
+            // Fantasy & Sci-Fi (41–50)
+            { name: 'Dragon',         type: 'creature', preferred: ['crimson', 'redwool', 'orange', 'gold', 'emerald', 'black'] },
+            { name: 'Unicorn',        type: 'creature', preferred: ['white', 'pink', 'magenta', 'purple', 'cyan', 'gold'] },
+            { name: 'Phoenix',        type: 'creature', preferred: ['orange', 'redwool', 'crimson', 'yellow', 'gold', 'white'] },
+            { name: 'Mermaid',        type: 'statue',   preferred: ['cyan', 'emerald', 'skyblue', 'pink', 'purple', 'gold'] },
+            { name: 'Alien',          type: 'statue',   preferred: ['lime', 'green', 'emerald', 'black', 'purple', 'cyan'] },
+            { name: 'Robot',          type: 'statue',   preferred: ['lightgray', 'stone', 'cyan', 'bluewool', 'redwool', 'gold'] },
+            { name: 'Knight',         type: 'statue',   preferred: ['lightgray', 'stone', 'darkgray', 'redwool', 'gold', 'bluewool'] },
+            { name: 'Ghost',          type: 'dome',     preferred: ['white', 'lightgray', 'cyan', 'black', 'skyblue', 'purple'] },
+            { name: 'Fairy Garden',   type: 'tree',     preferred: ['pink', 'magenta', 'lime', 'grass', 'gold', 'skyblue'] },
+            { name: 'Portal',         type: 'arch',     preferred: ['purple', 'magenta', 'black', 'indigo', 'cyan', 'obsidian'] },
+
+            // Animals & Creatures (51–68)
+            { name: 'Dinosaur',       type: 'creature', preferred: ['green', 'lime', 'emerald', 'orange', 'brown', 'white'] },
+            { name: 'Panda',          type: 'creature', preferred: ['white', 'black', 'green', 'lime', 'grass', 'pink'] },
+            { name: 'Penguin',        type: 'statue',   preferred: ['black', 'white', 'orange', 'yellow', 'skyblue', 'cyan'] },
+            { name: 'Cat',            type: 'creature', preferred: ['orange', 'white', 'black', 'pink', 'yellow', 'brown'] },
+            { name: 'Dog',            type: 'creature', preferred: ['brown', 'wood', 'white', 'yellow', 'redwool', 'black'] },
+            { name: 'Lion',           type: 'creature', preferred: ['gold', 'yellow', 'orange', 'brown', 'wood', 'white'] },
+            { name: 'Shark',          type: 'ship',     preferred: ['darkgray', 'lightgray', 'white', 'bluewool', 'cyan', 'redwool'] },
+            { name: 'Octopus',        type: 'creature', preferred: ['purple', 'magenta', 'pink', 'orange', 'cyan', 'white'] },
+            { name: 'Butterfly',      type: 'arch',     preferred: ['orange', 'yellow', 'pink', 'magenta', 'cyan', 'black'] },
+            { name: 'Spider',         type: 'creature', preferred: ['black', 'darkgray', 'redwool', 'crimson', 'white', 'purple'] },
+            { name: 'Turtle',         type: 'dome',     preferred: ['green', 'emerald', 'lime', 'brown', 'wood', 'cyan'] },
+            { name: 'Frog',           type: 'creature', preferred: ['lime', 'green', 'emerald', 'yellow', 'white', 'black'] },
+            { name: 'Owl',            type: 'statue',   preferred: ['brown', 'wood', 'white', 'yellow', 'gold', 'orange'] },
+            { name: 'Whale',          type: 'ship',     preferred: ['bluewool', 'indigo', 'skyblue', 'cyan', 'white', 'lightgray'] },
+            { name: 'Bee',            type: 'creature', preferred: ['yellow', 'gold', 'black', 'white', 'skyblue', 'glass'] },
+            { name: 'Fox',            type: 'creature', preferred: ['orange', 'white', 'brown', 'black', 'redwool', 'green'] },
+            { name: 'Flamingo',       type: 'statue',   preferred: ['pink', 'magenta', 'crimson', 'white', 'black', 'cyan'] },
+            { name: 'Snail',          type: 'dome',     preferred: ['brown', 'orange', 'yellow', 'lime', 'green', 'white'] },
+
+            // Nature & Landscapes (69–82)
+            { name: 'Island',         type: 'ring',     preferred: ['bluewool', 'cyan', 'skyblue', 'yellow', 'grass', 'leaf'] },
+            { name: 'Volcano',        type: 'pyramid',  preferred: ['darkgray', 'black', 'orange', 'redwool', 'crimson', 'yellow'] },
+            { name: 'Rainbow',        type: 'arch',     preferred: ['redwool', 'orange', 'yellow', 'green', 'bluewool', 'purple'] },
+            { name: 'Waterfall',      type: 'tower',    preferred: ['cyan', 'skyblue', 'bluewool', 'white', 'stone', 'grass'] },
+            { name: 'Cave',           type: 'arch',     preferred: ['stone', 'darkgray', 'black', 'brown', 'gold', 'cyan'] },
+            { name: 'Beach',          type: 'ring',     preferred: ['yellow', 'gold', 'skyblue', 'bluewool', 'cyan', 'white'] },
+            { name: 'Mushroom',       type: 'tree',     preferred: ['redwool', 'crimson', 'white', 'brown', 'pink', 'lime'] },
+            { name: 'Tree',           type: 'tree',     preferred: ['wood', 'brown', 'leaf', 'green', 'lime', 'emerald'] },
+            { name: 'Flower',         type: 'tree',     preferred: ['pink', 'magenta', 'yellow', 'redwool', 'green', 'lime'] },
+            { name: 'Cactus',         type: 'tower',    preferred: ['green', 'lime', 'emerald', 'yellow', 'orange', 'pink'] },
+            { name: 'Coral Reef',     type: 'ring',     preferred: ['pink', 'magenta', 'orange', 'cyan', 'bluewool', 'yellow'] },
+            { name: 'Campfire',       type: 'ring',     preferred: ['orange', 'yellow', 'redwool', 'brown', 'wood', 'stone'] },
+            { name: 'Snowman',        type: 'statue',   preferred: ['white', 'skyblue', 'orange', 'black', 'redwool', 'brown'] },
+            { name: 'Sun & Cloud',    type: 'dome',     preferred: ['yellow', 'gold', 'orange', 'white', 'skyblue', 'cyan'] },
+
+            // Food, Fun & Objects (83–100)
+            { name: 'Pizza',          type: 'ring',     preferred: ['yellow', 'gold', 'orange', 'redwool', 'brown', 'green'] },
+            { name: 'Burger',         type: 'dome',     preferred: ['orange', 'brown', 'yellow', 'redwool', 'lime', 'white'] },
+            { name: 'Ice Cream',      type: 'tower',    preferred: ['pink', 'white', 'brown', 'yellow', 'magenta', 'skyblue'] },
+            { name: 'Cupcake',        type: 'dome',     preferred: ['pink', 'white', 'magenta', 'redwool', 'brown', 'yellow'] },
+            { name: 'Donut',          type: 'ring',     preferred: ['pink', 'orange', 'brown', 'yellow', 'cyan', 'white'] },
+            { name: 'Watermelon',     type: 'dome',     preferred: ['crimson', 'redwool', 'green', 'lime', 'white', 'black'] },
+            { name: 'Cake',           type: 'tower',    preferred: ['white', 'pink', 'redwool', 'yellow', 'gold', 'brown'] },
+            { name: 'Roller Coaster', type: 'arch',     preferred: ['redwool', 'yellow', 'cyan', 'white', 'darkgray', 'orange'] },
+            { name: 'Ferris Wheel',   type: 'arch',     preferred: ['white', 'magenta', 'cyan', 'yellow', 'redwool', 'bluewool'] },
+            { name: 'Aquarium',       type: 'house',    preferred: ['glass', 'cyan', 'skyblue', 'bluewool', 'orange', 'pink'] },
+            { name: 'Camping',        type: 'ring',     preferred: ['green', 'orange', 'brown', 'wood', 'yellow', 'redwool'] },
+            { name: 'Farm',           type: 'ring',     preferred: ['grass', 'yellow', 'wood', 'brown', 'redwool', 'white'] },
+            { name: 'Crown',          type: 'ring',     preferred: ['gold', 'yellow', 'crimson', 'redwool', 'cyan', 'purple'] },
+            { name: 'Sword',          type: 'tower',    preferred: ['lightgray', 'cyan', 'gold', 'brown', 'wood', 'bluewool'] },
+            { name: 'Shield',         type: 'statue',   preferred: ['stone', 'darkgray', 'gold', 'bluewool', 'crimson', 'white'] },
+            { name: 'Treasure Chest', type: 'house',    preferred: ['wood', 'brown', 'gold', 'yellow', 'black', 'orange'] },
+            { name: 'Trophy',         type: 'statue',   preferred: ['gold', 'yellow', 'orange', 'white', 'brown', 'black'] },
+            { name: 'Gift Box',       type: 'house',    preferred: ['redwool', 'crimson', 'gold', 'yellow', 'white', 'green'] }
+        ];
+
+        // 4 Closely Arranged Plots (You vs 3 AI Bots)
+        const PLOTS = [
+            { id: 'player',   name: 'YOU',             color: '#facc15', cx: -7, cz: -7, isBot: false },
+            { id: 'alexbot',  name: 'BuilderBot_Alex', color: '#38bdf8', cx:  7, cz: -7, isBot: true, shirtColor: 0x0ea5e9, pantsColor: 0x1e3a8a, skinColor: 0xfcd34d },
+            { id: 'brickbot', name: 'VoxelBot_Maya',   color: '#f87171', cx: -7, cz:  7, isBot: true, shirtColor: 0xf43f5e, pantsColor: 0x4c1d95, skinColor: 0xfde68a },
+            { id: 'cubebot',  name: 'CraftBot_Leo',    color: '#4ade80', cx:  7, cz:  7, isBot: true, shirtColor: 0x22c55e, pantsColor: 0x334155, skinColor: 0xd97706 }
+        ];
+
+        /* =====================================================================
+           GLOBAL STATE
+           ===================================================================== */
+        let scene, camera, renderer, raycaster, clock;
+        let voxelGeometry;
+        let blockMaterials = {};
+        let playerBlocks = new Map();
+        let plotData = {};
+        let botQueues = {};
+        let botAvatars = {};
+        let particles = [];
+
+        let gameState = 'menu'; // 'menu' | 'playing' | 'judging' | 'results'
+        let currentCategoryIndex = 0;
+        let currentCategory = CATEGORIES[0];
+        let timeLeft = ROUND_DURATION;
+        let selectedSlot = 0;
+        let hotbarIds = ['stone', 'wood', 'grass', 'brick', 'gold', 'glass', 'bluewool', 'redwool', 'leaf'];
+        let isPaletteOpen = false;
+        let isCatModalOpen = false;
+        let botBuildTimer = 0;
+
+        // Player Controls & Physics
+        const keys = {};
+        let playerPos = new THREE.Vector3(-7, 2.5, -1);
+        let playerVel = new THREE.Vector3();
+        let yaw = -Math.PI * 0.75;
+        let pitch = -0.18;
+        let onGround = true;
+        let isFlying = false;
+        let spaceHoldTime = 0;
+        let lastSpaceTapTime = 0;
+
+        // Mouse Look (Pointer Lock + Drag Fallback)
+        let isPointerLocked = false;
+        let isDraggingLook = false;
+        let lastDragX = 0;
+        let lastDragY = 0;
+
+        // Judge Showcase
+        let showcaseIndex = 0;
+        let showcaseTimer = 0;
+        let showcaseResults = [];
+
+        /* =====================================================================
+           PEERJS MULTIPLAYER STATE
+           ===================================================================== */
+        let netMode = 'solo'; // 'solo' | 'host' | 'client'
+        let peer = null;
+        let roomCode = '';
+        let hostConn = null; // Used by clients
+        let clientConns = new Map(); // host: peerId -> { conn, slotIndex, name }
+        let myPlotIndex = 0; // Host & Solo = 0; Clients = 1..3
+        let myPlayerName = 'Player';
+        let netPosTimer = 0;
+        let netTimerSync = 0;
+
+        // 4 Plot Slot State (synced from Host to all Clients)
+        let plotOwners = [
+            { isHuman: true,  peerId: 'host', name: 'YOU',             defaultName: 'YOU',             color: '#facc15' },
+            { isHuman: false, peerId: null,   name: 'BuilderBot_Alex', defaultName: 'BuilderBot_Alex', color: '#38bdf8' },
+            { isHuman: false, peerId: null,   name: 'VoxelBot_Maya',   defaultName: 'VoxelBot_Maya',   color: '#f87171' },
+            { isHuman: false, peerId: null,   name: 'CraftBot_Leo',    defaultName: 'CraftBot_Leo',    color: '#4ade80' }
+        ];
+        let plotSignSprites = {};
+        let avatarTagSprites = {};
+        let remotePosTargets = {};
+
+        /* =====================================================================
+           INITIALIZATION
+           ===================================================================== */
+        function init() {
+            const canvas = document.getElementById('game-canvas');
+
+            renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x7dd3fc);
+            scene.fog = new THREE.Fog(0xbae6fd, 35, 115);
+
+            camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 250);
+            camera.rotation.order = 'YXZ';
+            camera.position.set(22, 15, 22);
+            camera.lookAt(0, 2, 0);
+
+            raycaster = new THREE.Raycaster();
+            raycaster.far = 16;
+            clock = new THREE.Clock();
+
+            voxelGeometry = new THREE.BoxGeometry(1, 1, 1);
+            BLOCK_TYPES.forEach(bt => {
+                blockMaterials[bt.id] = new THREE.MeshLambertMaterial({
+                    color: bt.color,
+                    transparent: !!bt.transparent,
+                    opacity: bt.opacity || 1.0
+                });
+            });
+
+            PLOTS.forEach(p => {
+                plotData[p.id] = new Map();
+                botQueues[p.id] = [];
+            });
+
+            setupLighting();
+            setupWorld();
+            setupHotbar();
+            setupCategoryBrowser();
+            setupEvents();
+
+            prepareNewRound();
+            animate();
+        }
+
+        function setupLighting() {
+            const ambient = new THREE.AmbientLight(0xffffff, 0.65);
+            scene.add(ambient);
+
+            const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x34d399, 0.45);
+            hemi.position.set(0, 40, 0);
+            scene.add(hemi);
+
+            const sun = new THREE.DirectionalLight(0xffffff, 0.85);
+            sun.position.set(20, 35, 18);
+            sun.castShadow = true;
+            sun.shadow.mapSize.width = 1024;
+            sun.shadow.mapSize.height = 1024;
+            sun.shadow.camera.near = 5;
+            sun.shadow.camera.far = 90;
+            const d = 26;
+            sun.shadow.camera.left = -d;
+            sun.shadow.camera.right = d;
+            sun.shadow.camera.top = d;
+            sun.shadow.camera.bottom = -d;
+            scene.add(sun);
+        }
+
+        function setupWorld() {
+            const ground = new THREE.Mesh(
+                new THREE.PlaneGeometry(200, 200),
+                new THREE.MeshLambertMaterial({ color: 0x34d399 })
+            );
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.y = -0.05;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Fluffy clouds
+            const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+            for (let i = 0; i < 12; i++) {
+                const cloud = new THREE.Group();
+                for (let j = 0; j < 3; j++) {
+                    const puff = new THREE.Mesh(new THREE.BoxGeometry(4, 1.3, 3), cloudMat);
+                    puff.position.set((j - 1) * 2.4, (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 1.2);
+                    cloud.add(puff);
+                }
+                cloud.position.set((Math.random() - 0.5) * 85, 21 + Math.random() * 8, (Math.random() - 0.5) * 85);
+                scene.add(cloud);
+            }
+
+            PLOTS.forEach(plot => {
+                const floor = new THREE.Mesh(
+                    new THREE.BoxGeometry(PLOT_SIZE, 0.2, PLOT_SIZE),
+                    new THREE.MeshLambertMaterial({ color: plot.isBot ? 0xe2e8f0 : 0xfef9c3 })
+                );
+                floor.position.set(plot.cx, -0.1, plot.cz);
+                floor.receiveShadow = true;
+                floor.userData = { isFloor: true, plotId: plot.id };
+                scene.add(floor);
+
+                const grid = new THREE.GridHelper(PLOT_SIZE, PLOT_SIZE, 0x94a3b8, 0xcbd5e1);
+                grid.position.set(plot.cx, 0.015, plot.cz);
+                scene.add(grid);
+
+                const borderMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+                const half = PLOT_SIZE / 2 + 0.3;
+                [
+                    { w: PLOT_SIZE + 1.2, d: 0.6, x: 0, z: -half },
+                    { w: PLOT_SIZE + 1.2, d: 0.6, x: 0, z: half },
+                    { w: 0.6, d: PLOT_SIZE, x: -half, z: 0 },
+                    { w: 0.6, d: PLOT_SIZE, x: half, z: 0 }
+                ].forEach(p => {
+                    const m = new THREE.Mesh(new THREE.BoxGeometry(p.w, 0.28, p.d), borderMat);
+                    m.position.set(plot.cx + p.x, 0.14, plot.cz + p.z);
+                    m.receiveShadow = true;
+                    scene.add(m);
+                });
+
+                const sign = createTextSprite(plot.name, plot.color);
+                sign.position.set(plot.cx, 12.2, plot.cz);
+                scene.add(sign);
+                plotSignSprites[plot.id] = sign;
+
+                const avatar = createBotAvatar({
+                    name: plot.name,
+                    color: plot.color,
+                    shirtColor: plot.shirtColor || 0xfacc15,
+                    pantsColor: plot.pantsColor || 0x1e293b,
+                    skinColor: plot.skinColor || 0xfde68a
+                });
+                avatar.group.position.set(plot.cx, 1.0, plot.cz);
+                avatar.group.visible = plot.isBot;
+                scene.add(avatar.group);
+                botAvatars[plot.id] = avatar;
+                remotePosTargets[plot.id] = new THREE.Vector3(plot.cx, 1.0, plot.cz);
+            });
+        }
+
+        function createTextSprite(text, borderColor) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.strokeStyle = borderColor || '#ffffff';
+            ctx.lineWidth = 8;
+            roundRect(ctx, 16, 16, 480, 96, 24);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.font = 'bold 44px Fredoka, Inter, sans-serif';
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 256, 66);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+            const sprite = new THREE.Sprite(mat);
+            sprite.scale.set(6.0, 1.5, 1);
+            return sprite;
+        }
+
+        function roundRect(ctx, x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.arcTo(x + w, y, x + w, y + h, r);
+            ctx.arcTo(x + w, y + h, x, y + h, r);
+            ctx.arcTo(x, y + h, x, y, r);
+            ctx.arcTo(x, y, x + w, y, r);
+            ctx.closePath();
+        }
+
+        function createBotAvatar(plot) {
+            const group = new THREE.Group();
+            const skinMat  = new THREE.MeshLambertMaterial({ color: plot.skinColor });
+            const shirtMat = new THREE.MeshLambertMaterial({ color: plot.shirtColor });
+            const pantsMat = new THREE.MeshLambertMaterial({ color: plot.pantsColor });
+            const eyeMat   = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.56), skinMat);
+            head.position.set(0, 1.55, 0);
+            head.castShadow = true;
+            group.add(head);
+
+            const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.04), eyeMat);
+            eyeL.position.set(-0.13, 1.58, 0.28);
+            const eyeR = eyeL.clone();
+            eyeR.position.x = 0.13;
+            group.add(eyeL, eyeR);
+
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.72, 0.3), shirtMat);
+            torso.position.set(0, 0.9, 0);
+            torso.castShadow = true;
+            group.add(torso);
+
+            const armGeo = new THREE.BoxGeometry(0.22, 0.68, 0.22);
+            armGeo.translate(0, -0.26, 0);
+            const leftArm = new THREE.Mesh(armGeo, shirtMat);
+            leftArm.position.set(-0.4, 1.18, 0);
+            const rightArm = new THREE.Mesh(armGeo, shirtMat);
+            rightArm.position.set(0.4, 1.18, 0);
+            group.add(leftArm, rightArm);
+
+            const legGeo = new THREE.BoxGeometry(0.24, 0.56, 0.24);
+            legGeo.translate(0, -0.26, 0);
+            const leftLeg = new THREE.Mesh(legGeo, pantsMat);
+            leftLeg.position.set(-0.14, 0.54, 0);
+            const rightLeg = new THREE.Mesh(legGeo, pantsMat);
+            rightLeg.position.set(0.14, 0.54, 0);
+            group.add(leftLeg, rightLeg);
+
+            const tag = createTextSprite(plot.name, plot.color);
+            tag.scale.set(3.4, 0.85, 1);
+            tag.position.set(0, 2.35, 0);
+            group.add(tag);
+            avatarTagSprites[plot.name] = tag;
+
+            return {
+                group, leftArm, rightArm, leftLeg, rightLeg, tag,
+                targetPos: new THREE.Vector3(plot.cx, 1.0, plot.cz),
+                targetYaw: 0,
+                swingTimer: 0,
+                bobPhase: Math.random() * Math.PI * 2
+            };
+        }
+
+        function updateSpriteText(sprite, text, borderColor) {
+            if (!sprite || !sprite.material || !sprite.material.map) return;
+            const tex = sprite.material.map;
+            const canvas = tex.image;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.strokeStyle = borderColor || '#ffffff';
+            ctx.lineWidth = 8;
+            roundRect(ctx, 16, 16, 480, 96, 24);
+            ctx.fill();
+            ctx.stroke();
+            ctx.font = 'bold 44px Fredoka, Inter, sans-serif';
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 256, 66);
+            tex.needsUpdate = true;
+        }
+
+        function applyPlotOwnersToWorld() {
+            PLOTS.forEach((plot, idx) => {
+                const owner = plotOwners[idx];
+                plot.name = owner.name;
+                plot.isBot = !owner.isHuman;
+                updateSpriteText(plotSignSprites[plot.id], owner.name, owner.color);
+                const av = botAvatars[plot.id];
+                if (av) {
+                    updateSpriteText(av.tag, owner.name, owner.color);
+                    av.group.visible = idx !== myPlotIndex;
+                }
+            });
+            renderLobbySlots();
+            updateNetBadge();
+        }
+
+        function updateNetBadge() {
+            const badge = document.getElementById('hud-net-badge');
+            if (!badge) return;
+            const humans = plotOwners.filter(o => o.isHuman).length;
+            if (netMode === 'solo') badge.textContent = 'SOLO';
+            else if (netMode === 'host') badge.textContent = `HOST: ${roomCode} (${humans}/4)`;
+            else badge.textContent = `JOINED: ${roomCode} (${humans}/4)`;
+        }
+
+        function renderLobbySlots() {
+            const list = document.getElementById('room-slots-list');
+            if (!list) return;
+            list.innerHTML = '';
+            plotOwners.forEach((o, i) => {
+                const card = document.createElement('div');
+                card.className = 'rounded-xl px-2.5 py-2 border border-white/10 bg-slate-900/80 flex items-center justify-between gap-2';
+                const tag = o.isHuman ? '<span class="text-[9px] font-bold bg-emerald-500/25 text-emerald-300 px-1.5 py-0.5 rounded-full">PLAYER</span>' : '<span class="text-[9px] font-bold bg-sky-500/25 text-sky-300 px-1.5 py-0.5 rounded-full">BOT</span>';
+                card.innerHTML = `<div class="min-w-0"><div class="text-[9px] text-slate-400">Plot ${i + 1}</div><div class="text-xs font-bold truncate" style="color:${o.color}">${o.name}</div></div>${tag}`;
+                list.appendChild(card);
+            });
+        }
+
+        function toggleCategoryModal(forceState) {
+            isCatModalOpen = typeof forceState === 'boolean' ? forceState : !isCatModalOpen;
+            document.getElementById('category-modal').classList.toggle('hidden', !isCatModalOpen);
+            if (isCatModalOpen) {
+                if (isPaletteOpen) togglePalette(false);
+                if (document.pointerLockElement) document.exitPointerLock();
+            }
+        }
+
+        function getBlockType(id) {
+            return BLOCK_TYPES.find(b => b.id === id) || BLOCK_TYPES[0];
+        }
+
+        function renderHotbar() {
+            const container = document.getElementById('hotbar-slots');
+            if (!container) return;
+            container.innerHTML = '';
+            hotbarIds.forEach((id, idx) => {
+                const bt = getBlockType(id);
+                const btn = document.createElement('button');
+                btn.className = `hotbar-slot relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl border-2 ${idx === selectedSlot ? 'active' : 'border-white/25'} flex items-center justify-center cursor-pointer shadow-md`;
+                btn.style.backgroundColor = bt.hex;
+                btn.title = `${idx + 1}: ${bt.name}`;
+                btn.innerHTML = `<span class="absolute top-0.5 left-1 text-[9px] font-extrabold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">${idx + 1}</span>`;
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    selectSlot(idx);
+                });
+                container.appendChild(btn);
+            });
+            const slotLabel = document.getElementById('palette-active-slot');
+            if (slotLabel) slotLabel.textContent = selectedSlot + 1;
+        }
+
+        function renderPalette() {
+            const grid = document.getElementById('palette-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            BLOCK_TYPES.forEach(bt => {
+                const btn = document.createElement('button');
+                btn.className = 'game-btn p-2 rounded-xl border border-white/15 bg-slate-800/90 hover:border-fuchsia-300 flex flex-col items-center gap-1.5 cursor-pointer';
+                btn.innerHTML = `
+                    <div class="w-8 h-8 rounded-lg border border-white/30 shadow-inner" style="background-color:${bt.hex}; opacity:${bt.opacity || 1}"></div>
+                    <span class="text-[10px] font-bold text-white truncate w-full text-center">${bt.name}</span>
+                `;
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    hotbarIds[selectedSlot] = bt.id;
+                    renderHotbar();
+                    togglePalette(false);
+                });
+                grid.appendChild(btn);
+            });
+        }
+
+        function togglePalette(forceState) {
+            isPaletteOpen = typeof forceState === 'boolean' ? forceState : !isPaletteOpen;
+            const modal = document.getElementById('palette-modal');
+            if (modal) modal.classList.toggle('hidden', !isPaletteOpen);
+            if (isPaletteOpen) {
+                if (isCatModalOpen) toggleCategoryModal(false);
+                if (document.pointerLockElement) document.exitPointerLock();
+                const slotLabel = document.getElementById('palette-active-slot');
+                if (slotLabel) slotLabel.textContent = selectedSlot + 1;
+                renderPalette();
+            }
+        }
+
+        function setupHotbar() {
+            renderHotbar();
+            document.getElementById('open-palette-btn').addEventListener('click', (e) => {
+                e.stopPropagation();
+                togglePalette();
+            });
+            document.getElementById('close-palette-btn').addEventListener('click', (e) => {
+                e.stopPropagation();
+                togglePalette(false);
+            });
+        }
+
+        function setupCategoryBrowser() {
+            const grid = document.getElementById('cat-list-grid');
+            const renderList = (filter = '') => {
+                const q = filter.trim().toLowerCase();
+                grid.innerHTML = '';
+                CATEGORIES.forEach((cat, idx) => {
+                    if (q && !cat.name.toLowerCase().includes(q)) return;
+                    const btn = document.createElement('button');
+                    btn.className = 'game-btn text-left px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-sky-600/40 border border-white/15 hover:border-sky-300 text-xs font-semibold text-white cursor-pointer truncate';
+                    btn.textContent = `${idx + 1}. ${cat.name}`;
+                    btn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        if (netMode === 'client') return;
+                        toggleCategoryModal(false);
+                        prepareNewRound(idx);
+                        if (netMode === 'host') broadcastMsg({ type: 'startRound', catIdx: idx, timeLeft: ROUND_DURATION });
+                    });
+                    grid.appendChild(btn);
+                });
+            };
+            renderList();
+
+            document.getElementById('browse-cat-btn').addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleCategoryModal();
+            });
+            document.getElementById('close-cat-modal-btn').addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleCategoryModal(false);
+            });
+            document.getElementById('cat-search').addEventListener('input', (e) => {
+                renderList(e.target.value);
+            });
+            document.getElementById('random-cat-btn').addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (netMode === 'client') return;
+                const nextIdx = Math.floor(Math.random() * CATEGORIES.length);
+                prepareNewRound(nextIdx);
+                if (netMode === 'host') broadcastMsg({ type: 'startRound', catIdx: nextIdx, timeLeft: ROUND_DURATION });
+            });
+            document.getElementById('modal-random-cat-btn').addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (netMode === 'client') return;
+                toggleCategoryModal(false);
+                const nextIdx = Math.floor(Math.random() * CATEGORIES.length);
+                prepareNewRound(nextIdx);
+                if (netMode === 'host') broadcastMsg({ type: 'startRound', catIdx: nextIdx, timeLeft: ROUND_DURATION });
+            });
+        }
+
+        function spawnPlacementParticles(bx, by, bz, color) {
+            const pGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+            const pMat = new THREE.MeshBasicMaterial({ color });
+            for (let i = 0; i < 6; i++) {
+                const mesh = new THREE.Mesh(pGeo, pMat);
+                mesh.position.set(bx + 0.5, by + 0.5, bz + 0.5);
+                scene.add(mesh);
+                particles.push({
+                    mesh,
+                    vel: new THREE.Vector3((Math.random() - 0.5) * 4, 2 + Math.random() * 3, (Math.random() - 0.5) * 4),
+                    life: 0.45
+                });
+            }
+        }
+
+        function selectSlot(idx) {
+            selectedSlot = (idx + hotbarIds.length) % hotbarIds.length;
+            document.querySelectorAll('#hotbar-slots .hotbar-slot').forEach((el, i) => {
+                el.classList.toggle('active', i === selectedSlot);
+            });
+            document.getElementById('palette-active-slot').textContent = selectedSlot + 1;
+        }
+
+        /* =====================================================================
+           BLOCK PLACEMENT & BREAKING
+           ===================================================================== */
+        function isInsidePlot(plot, bx, by, bz) {
+            const half = PLOT_SIZE / 2;
+            return (
+                bx >= plot.cx - half && bx < plot.cx + half &&
+                bz >= plot.cz - half && bz < plot.cz + half &&
+                by >= 0 && by < MAX_BUILD_HEIGHT
+            );
+        }
+
+        function placeBlock(plotId, wx, wy, wz, blockId, withParticles = false) {
+            const plot = PLOTS.find(p => p.id === plotId);
+            if (!plot) return false;
+            const bx = Math.floor(wx), by = Math.floor(wy), bz = Math.floor(wz);
+            if (!isInsidePlot(plot, bx, by, bz)) return false;
+
+            const safeId = blockMaterials[blockId] ? blockId : 'stone';
+            const localKey = `${bx},${by},${bz}`;
+            const globalKey = `${plotId}:${localKey}`;
+            if (playerBlocks.has(globalKey)) return false;
+
+            const mat = blockMaterials[safeId];
+            const mesh = new THREE.Mesh(voxelGeometry, mat);
+            mesh.position.set(bx + 0.5, by + 0.5, bz + 0.5);
+            mesh.castShadow = !mat.transparent;
+            mesh.receiveShadow = true;
+            mesh.userData = { isBlock: true, plotId, bx, by, bz, blockId: safeId };
+            scene.add(mesh);
+
+            playerBlocks.set(globalKey, mesh);
+            plotData[plotId].set(localKey, safeId);
+
+            if (withParticles) {
+                spawnPlacementParticles(bx, by, bz, getBlockType(safeId).color);
+            }
+            if (plotId === PLOTS[myPlotIndex].id) {
+                document.getElementById('hud-blocks').textContent = plotData[plotId].size;
+            }
+            return true;
+        }
+
+        function breakBlock(plotId, bx, by, bz) {
+            const localKey = `${bx},${by},${bz}`;
+            const globalKey = `${plotId}:${localKey}`;
+            const mesh = playerBlocks.get(globalKey);
+            if (!mesh) return false;
+
+            scene.remove(mesh);
+            playerBlocks.delete(globalKey);
+            plotData[plotId].delete(localKey);
+
+            if (plotId === PLOTS[myPlotIndex].id) {
+                document.getElementById('hud-blocks').textContent = plotData[plotId].size;
+            }
+            return true;
+        }
+
+        /* =====================================================================
+           SMART PROCEDURAL BLUEPRINT GENERATOR FOR ALL 100 CATEGORIES
+           Each bot gets a unique style & palette so all 3 builds are different!
+           ===================================================================== */
+        function generateBotBlueprint(category, plot, botIdx) {
+            const blocks = [];
+            const add = (dx, y, dz, blockId) => {
+                const safeId = blockMaterials[blockId] ? blockId : 'stone';
+                blocks.push({ x: Math.floor(plot.cx + dx), y: Math.floor(y), z: Math.floor(plot.cz + dz), blockId: safeId });
+            };
+
+            const pal = category.preferred.filter(id => blockMaterials[id]);
+            const c1 = pal[(0 + botIdx) % pal.length] || 'stone';
+            const c2 = pal[(1 + botIdx) % pal.length] || 'wood';
+            const c3 = pal[(2 + botIdx) % pal.length] || 'gold';
+            const c4 = pal[(3 + botIdx) % pal.length] || 'glass';
+            const c5 = pal[(4 + botIdx) % pal.length] || 'white';
+
+            const arch = category.type;
+
+            if (arch === 'tower') {
+                if (botIdx === 0) {
+                    // Square tall tower with glowing windows
+                    for (let y = 0; y < 9; y++) {
+                        for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) {
+                            if (Math.abs(x) === 2 || Math.abs(z) === 2) add(x, y, z, y % 3 === 1 && (x === 0 || z === 0) ? c4 : c1);
+                        }
+                    }
+                    for (let r = 0; r <= 2; r++) {
+                        for (let x = -2 + r; x <= 2 - r; x++) for (let z = -2 + r; z <= 2 - r; z++) add(x, 9 + r, z, r === 2 ? c3 : c2);
+                    }
+                } else if (botIdx === 1) {
+                    // Twin connected towers
+                    [-2, 2].forEach(ox => {
+                        for (let y = 0; y < 7; y++) add(ox, y, 0, y % 2 === 0 ? c1 : c2);
+                        add(ox, 7, 0, c3);
+                    });
+                    for (let x = -2; x <= 2; x++) add(x, 3, 0, c5);
+                    for (let x = -2; x <= 2; x++) add(x, 4, 0, c4);
+                } else {
+                    // Stepped spiral spire
+                    for (let y = 0; y < 10; y++) {
+                        const r = y < 3 ? 2 : y < 7 ? 1 : 0;
+                        for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) add(x, y, z, y % 2 === 0 ? c1 : c2);
+                    }
+                    add(0, 10, 0, c3);
+                }
+            } else if (arch === 'house') {
+                if (botIdx === 0) {
+                    // Classic cottage with pitched roof
+                    for (let x = -3; x <= 3; x++) for (let z = -2; z <= 2; z++) {
+                        for (let y = 0; y < 3; y++) if (Math.abs(x) === 3 || Math.abs(z) === 2) {
+                            if (!(z === 2 && x === 0 && y < 2)) add(x, y, z, y === 1 && Math.abs(x) === 2 && z === 2 ? c4 : c1);
+                        }
+                    }
+                    for (let r = 0; r <= 2; r++) for (let x = -3; x <= 3; x++) for (let z = -2 + r; z <= 2 - r; z++) add(x, 3 + r, z, c2);
+                } else if (botIdx === 1) {
+                    // Modern flat-roof villa
+                    for (let x = -3; x <= 2; x++) for (let z = -2; z <= 2; z++) {
+                        add(x, 0, z, c5);
+                        for (let y = 1; y <= 3; y++) if (x === -3 || x === 2 || z === -2 || z === 2) add(x, y, z, y === 2 ? c4 : c1);
+                        add(x, 4, z, c3);
+                    }
+                } else {
+                    // Cozy A-frame cabin
+                    for (let r = 0; r <= 3; r++) {
+                        for (let x = -3 + r; x <= 3 - r; x++) {
+                            add(x, r * 2, -2, c2); add(x, r * 2, 2, c2);
+                            for (let z = -2; z <= 2; z++) if (Math.abs(x) === 3 - r) add(x, r * 2, z, c1);
+                        }
+                    }
+                    add(0, 7, 0, c3);
+                }
+            } else if (arch === 'tree') {
+                const h = 4 + botIdx;
+                for (let y = 0; y < h; y++) add(0, y, 0, c2);
+                if (botIdx === 0) {
+                    // Rounded canopy
+                    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) for (let y = h - 1; y <= h + 2; y++) {
+                        if (Math.abs(x) + Math.abs(z) + Math.abs(y - h) <= 4) add(x, y, z, (x + z) % 2 === 0 ? c1 : c3);
+                    }
+                } else if (botIdx === 1) {
+                    // Wide layered umbrella canopy
+                    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) if (Math.hypot(x, z) <= 3.2) add(x, h, z, c1);
+                    for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) if (Math.hypot(x, z) <= 2.2) add(x, h + 1, z, c3);
+                } else {
+                    // Tall tiered pine/blossom
+                    for (let l = 0; l < 4; l++) {
+                        const r = 3 - l;
+                        for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) if (Math.abs(x) + Math.abs(z) <= r + 1) add(x, h - 2 + l * 2, z, l % 2 === 0 ? c1 : c5);
+                    }
+                }
+            } else if (arch === 'pyramid') {
+                const size = 4 - (botIdx === 2 ? 1 : 0);
+                for (let y = 0; y <= size; y++) {
+                    const r = size - y;
+                    for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) {
+                        if (Math.abs(x) === r || Math.abs(z) === r || y === size) add(x, y, z, y === size ? c3 : (y % 2 === 0 ? c1 : c2));
+                    }
+                }
+                if (botIdx === 1) { add(0, size + 1, 0, c3); add(0, size + 2, 0, c4); }
+            } else if (arch === 'dome') {
+                for (let y = 0; y <= 4; y++) {
+                    const r = Math.max(1, Math.round(Math.sqrt(16 - y * y)));
+                    for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) {
+                        const d = Math.hypot(x, z);
+                        if (d <= r + 0.2 && (d >= r - 1.1 || y === 4)) add(x, y, z, (x + y + botIdx) % 3 === 0 ? c2 : c1);
+                    }
+                }
+            } else if (arch === 'ufo') {
+                const baseY = 3 + botIdx;
+                for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
+                    const d = Math.abs(x) + Math.abs(z);
+                    if (d <= 5) add(x, baseY, z, d === 5 ? c3 : c1);
+                }
+                for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) if (Math.abs(x) + Math.abs(z) <= 2) add(x, baseY + 1, z, c4);
+                for (let y = 0; y < baseY; y++) add(0, y, 0, c2);
+            } else if (arch === 'ship' || arch === 'vehicle') {
+                // Distinct hull / vehicle silhouette per bot
+                const yOff = arch === 'ship' ? 2 : 0;
+                if (botIdx === 0) {
+                    for (let z = -3; z <= 3; z++) for (let x = -1; x <= 1; x++) add(x, yOff + 1, z, c1);
+                    for (let z = -1; z <= 1; z++) add(0, yOff + 2, z, c4);
+                    add(-2, yOff, -2, 'black'); add(2, yOff, -2, 'black'); add(-2, yOff, 2, 'black'); add(2, yOff, 2, 'black');
+                } else if (botIdx === 1) {
+                    for (let x = -3; x <= 3; x++) add(x, yOff + 1, 0, c1);
+                    for (let x = -2; x <= 2; x++) add(x, yOff + 2, 0, c2);
+                    for (let z = -3; z <= 3; z++) if (z !== 0) add(0, yOff + 1, z, c3);
+                    add(0, yOff + 3, 0, c4);
+                } else {
+                    for (let z = -4; z <= 3; z++) add(0, yOff + 1, z, z === -4 ? c3 : c1);
+                    for (let z = -2; z <= 1; z++) add(0, yOff + 2, z, c4);
+                    for (let x = -3; x <= 3; x++) if (x !== 0) add(x, yOff + 1, 0, c2);
+                }
+            } else if (arch === 'arch') {
+                for (let x = -4; x <= 4; x++) {
+                    const y = Math.round(5.5 - (x * x) * 0.34);
+                    add(x, Math.max(0, y), 0, Math.abs(x) % 2 === 0 ? c1 : c2);
+                    if (botIdx === 1) add(x, Math.max(0, y), 1, c3);
+                    if (botIdx === 2) add(x, Math.max(0, y + 1), 0, c5);
+                }
+            } else if (arch === 'statue') {
+                // Blocky standing character/sculpture
+                add(-1, 0, 0, c2); add(1, 0, 0, c2); add(-1, 1, 0, c2); add(1, 1, 0, c2);
+                for (let y = 2; y <= 4; y++) for (let x = -1; x <= 1; x++) add(x, y, 0, y === 3 && x === 0 ? c3 : c1);
+                add(-2, 4, 0, c2); add(2, 4, 0, c2);
+                if (botIdx === 1) { add(-2, 5, 0, c2); add(2, 5, 0, c2); }
+                for (let y = 5; y <= 6; y++) for (let x = -1; x <= 1; x++) add(x, y, 0, y === 6 ? c5 : c1);
+                add(-1, 6, 1, c4); add(1, 6, 1, c4);
+            } else if (arch === 'creature') {
+                if (botIdx === 0) {
+                    // Quadruped body + wings/ears
+                    for (let z = -2; z <= 2; z++) for (let x = -1; x <= 1; x++) add(x, 2, z, c1);
+                    add(-1, 0, -2, c2); add(1, 0, -2, c2); add(-1, 0, 2, c2); add(1, 0, 2, c2);
+                    add(-1, 1, -2, c2); add(1, 1, -2, c2); add(-1, 1, 2, c2); add(1, 1, 2, c2);
+                    for (let x = -3; x <= 3; x++) if (Math.abs(x) >= 2) add(x, 3, 0, c3);
+                    add(0, 3, 3, c1); add(0, 4, 3, c4);
+                } else if (botIdx === 1) {
+                    // Wavy serpent creature
+                    for (let i = -4; i <= 4; i++) {
+                        const y = Math.round(2.5 + Math.sin(i * 0.9) * 2);
+                        add(i, y, 0, i % 2 === 0 ? c1 : c2);
+                        if (i === 4) { add(i, y + 1, 0, c4); add(i + 1, y, 0, c3); }
+                    }
+                } else {
+                    // Cute chunky sitting creature
+                    for (let x = -1; x <= 1; x++) for (let y = 0; y <= 2; y++) for (let z = -1; z <= 1; z++) add(x, y, z, c1);
+                    add(-2, 2, 0, c2); add(2, 2, 0, c2);
+                    add(0, 3, 0, c3); add(-1, 3, 1, c4); add(1, 3, 1, c4);
+                }
+            } else {
+                // 'ring' / flat diorama / food / crown
+                const rOuter = 3 + (botIdx === 1 ? 1 : 0);
+                for (let x = -rOuter; x <= rOuter; x++) for (let z = -rOuter; z <= rOuter; z++) {
+                    const d = Math.hypot(x, z);
+                    if (d <= rOuter + 0.2) add(x, 0, z, d >= rOuter - 0.8 ? c1 : c2);
+                }
+                for (let y = 1; y <= 2 + botIdx; y++) {
+                    add(0, y, 0, c3);
+                    if (y === 2) { add(-1, y, 0, c4); add(1, y, 0, c4); add(0, y, -1, c5); add(0, y, 1, c5); }
+                }
+            }
+            return blocks;
+        }
+
+        /* =====================================================================
+           ROUND LIFECYCLE
+           ===================================================================== */
+        function prepareNewRound(forcedCatIdx = null) {
+            playerBlocks.forEach(mesh => scene.remove(mesh));
+            playerBlocks.clear();
+            PLOTS.forEach(p => {
+                plotData[p.id].clear();
+                botQueues[p.id] = [];
+            });
+
+            currentCategoryIndex = (forcedCatIdx !== null)
+                ? forcedCatIdx
+                : Math.floor(Math.random() * CATEGORIES.length);
+            currentCategory = CATEGORIES[currentCategoryIndex];
+
+            document.getElementById('hud-category').textContent = currentCategory.name;
+            document.getElementById('hud-category-num').textContent = `#${currentCategoryIndex + 1}/100`;
+            document.getElementById('hud-blocks').textContent = '0';
+
+            timeLeft = ROUND_DURATION;
+            updateTimerUI();
+
+            let botIdx = 0;
+            PLOTS.forEach((plot, idx) => {
+                if (!plotOwners[idx].isHuman) {
+                    botQueues[plot.id] = generateBotBlueprint(currentCategory, plot, botIdx++);
+                    const avatar = botAvatars[plot.id];
+                    if (avatar) {
+                        avatar.group.position.set(plot.cx, 1.0, plot.cz);
+                        avatar.targetPos.set(plot.cx, 1.0, plot.cz);
+                    }
+                }
+            });
+
+            const myPlot = PLOTS[myPlotIndex] || PLOTS[0];
+            playerPos.set(myPlot.cx, 2.5, myPlot.cz + 6);
+            playerVel.set(0, 0, 0);
+            yaw = 0;
+            pitch = -0.18;
+            isFlying = false;
+            spaceHoldTime = 0;
+            document.getElementById('flight-indicator').classList.add('hidden');
+            document.getElementById('scoreboard-modal').classList.add('hidden');
+            document.getElementById('judge-banner').classList.add('hidden');
+            applyPlotOwnersToWorld();
+        }
+
+        function updateTimerUI() {
+            const mins = Math.floor(Math.max(0, timeLeft) / 60);
+            const secs = Math.floor(Math.max(0, timeLeft) % 60);
+            const el = document.getElementById('hud-timer');
+            el.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+            el.classList.toggle('text-rose-400', timeLeft <= 30);
+        }
+
+        /* =====================================================================
+           EVENTS & CONTROLS
+           ===================================================================== */
+        function showLobbyError(msg) {
+            const el = document.getElementById('lobby-error');
+            if (!el) return;
+            if (!msg) {
+                el.classList.add('hidden');
+                el.textContent = '';
+            } else {
+                el.textContent = msg;
+                el.classList.remove('hidden');
+            }
+        }
+
+        function broadcastMsg(msg, excludePeerId = null) {
+            clientConns.forEach((info, peerId) => {
+                if (peerId === excludePeerId) return;
+                try { info.conn.send(msg); } catch (e) {}
+            });
+        }
+
+        function sendNetEvent(msg) {
+            if (netMode === 'host') broadcastMsg(msg);
+            else if (netMode === 'client' && hostConn) {
+                try { hostConn.send(msg); } catch (e) {}
+            }
+        }
+
+        function enterGameHUD() {
+            gameState = 'playing';
+            document.getElementById('overlay').classList.add('hidden');
+            document.getElementById('hud-top').classList.remove('hidden');
+            document.getElementById('hud-hotbar').classList.remove('hidden');
+            document.getElementById('hud-tip').classList.remove('hidden');
+            document.getElementById('crosshair').classList.remove('hidden');
+            document.getElementById('scoreboard-modal').classList.add('hidden');
+            document.getElementById('judge-banner').classList.add('hidden');
+            requestLock();
+        }
+
+        function requestLock() {
+            const canvas = document.getElementById('game-canvas');
+            if (canvas && canvas.requestPointerLock) {
+                try { canvas.requestPointerLock(); } catch (e) {}
+            }
+        }
+
+        function handleBlockAction(isPlace) {
+            if (gameState !== 'playing' || isPaletteOpen || isCatModalOpen) return;
+            raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+            const targets = [];
+            playerBlocks.forEach(m => targets.push(m));
+            scene.children.forEach(c => {
+                if (c.userData && c.userData.isFloor) targets.push(c);
+            });
+            const hits = raycaster.intersectObjects(targets, false);
+            if (!hits.length) return;
+            const hit = hits[0];
+            const myPlot = PLOTS[myPlotIndex] || PLOTS[0];
+
+            if (isPlace) {
+                const p = hit.point.clone().addScaledVector(hit.face.normal, 0.5);
+                const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
+                const blockId = hotbarIds[selectedSlot];
+                if (placeBlock(myPlot.id, bx, by, bz, blockId, true)) {
+                    sendNetEvent({ type: 'place', plot: myPlotIndex, x: bx, y: by, z: bz, color: blockId });
+                }
+            } else if (hit.object.userData && hit.object.userData.isBlock) {
+                const { plotId, bx, by, bz } = hit.object.userData;
+                if (plotId === myPlot.id && breakBlock(plotId, bx, by, bz)) {
+                    sendNetEvent({ type: 'break', plot: myPlotIndex, x: bx, y: by, z: bz });
+                }
+            }
+        }
+
+        function setupEvents() {
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            document.addEventListener('pointerlockchange', () => {
+                isPointerLocked = document.pointerLockElement === document.getElementById('game-canvas');
+            });
+
+            const canvas = document.getElementById('game-canvas');
+            canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+            canvas.addEventListener('mousedown', (e) => {
+                if (gameState !== 'playing' || isPaletteOpen || isCatModalOpen) return;
+                if (!isPointerLocked) {
+                    isDraggingLook = true;
+                    lastDragX = e.clientX;
+                    lastDragY = e.clientY;
+                    requestLock();
+                }
+                if (e.button === 0) handleBlockAction(false);
+                else if (e.button === 2) handleBlockAction(true);
+            });
+
+            window.addEventListener('mouseup', () => { isDraggingLook = false; });
+
+            window.addEventListener('mousemove', (e) => {
+                if (gameState !== 'playing' || isPaletteOpen || isCatModalOpen) return;
+                if (isPointerLocked) {
+                    yaw -= e.movementX * 0.0024;
+                    pitch = Math.max(-1.45, Math.min(1.45, pitch - e.movementY * 0.0024));
+                } else if (isDraggingLook) {
+                    const dx = e.clientX - lastDragX;
+                    const dy = e.clientY - lastDragY;
+                    lastDragX = e.clientX;
+                    lastDragY = e.clientY;
+                    yaw -= dx * 0.005;
+                    pitch = Math.max(-1.45, Math.min(1.45, pitch - dy * 0.005));
+                }
+            });
+
+            window.addEventListener('wheel', (e) => {
+                if (gameState !== 'playing' || isPaletteOpen || isCatModalOpen) return;
+                selectSlot(selectedSlot + (e.deltaY > 0 ? 1 : -1));
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+                keys[e.code] = true;
+
+                if (e.code === 'KeyB' || e.code === 'Tab') {
+                    e.preventDefault();
+                    if (gameState === 'playing') togglePalette();
+                } else if (e.code === 'Escape') {
+                    if (isPaletteOpen) togglePalette(false);
+                    if (isCatModalOpen) toggleCategoryModal(false);
+                } else if (e.code === 'KeyQ') {
+                    handleBlockAction(false);
+                } else if (e.code === 'KeyE') {
+                    handleBlockAction(true);
+                } else if (e.code === 'KeyF' && isFlying) {
+                    isFlying = false;
+                    document.getElementById('flight-indicator').classList.add('hidden');
+                } else if (e.code.startsWith('Digit')) {
+                    const n = parseInt(e.code.replace('Digit', ''), 10);
+                    if (n >= 1 && n <= 9) selectSlot(n - 1);
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                keys[e.code] = false;
+                if (e.code === 'Space') {
+                    spaceHoldTime = 0;
+                    document.getElementById('fly-charge-wrap').classList.add('hidden');
+                    document.getElementById('fly-charge-bar').style.width = '0%';
+                }
+            });
+
+            document.getElementById('start-btn').addEventListener('click', () => {
+                myPlayerName = (document.getElementById('player-name-input').value || 'Player').trim().slice(0, 16);
+                plotOwners[0].name = myPlayerName;
+                netMode = 'solo';
+                myPlotIndex = 0;
+                prepareNewRound();
+                enterGameHUD();
+            });
+
+            document.getElementById('host-room-btn').addEventListener('click', startHostingRoom);
+            document.getElementById('join-room-btn').addEventListener('click', () => {
+                myPlayerName = (document.getElementById('player-name-input').value || 'Player').trim().slice(0, 16);
+                netMode = 'client';
+                joinHostedRoom();
+            });
+            document.getElementById('leave-room-btn').addEventListener('click', leaveRoom);
+            document.getElementById('copy-code-btn').addEventListener('click', () => {
+                const temp = document.createElement('input');
+                temp.value = roomCode;
+                document.body.appendChild(temp);
+                temp.select();
+                document.execCommand('copy');
+                document.body.removeChild(temp);
+                const btn = document.getElementById('copy-code-btn');
+                btn.textContent = 'Copied!';
+                setTimeout(() => { btn.textContent = 'Copy Code'; }, 1200);
+            });
+            document.getElementById('host-start-game-btn').addEventListener('click', () => {
+                prepareNewRound();
+                broadcastMsg({ type: 'startRound', catIdx: currentCategoryIndex, timeLeft: ROUND_DURATION, enterGame: true });
+                enterGameHUD();
+            });
+            document.getElementById('judge-now-btn').addEventListener('click', () => {
+                if (gameState !== 'playing' || netMode === 'client') return;
+                startJudgeShowcase();
+                if (netMode === 'host') broadcastMsg({ type: 'startJudge', results: showcaseResults });
+            });
+            document.getElementById('play-again-btn').addEventListener('click', () => {
+                if (netMode === 'client') return;
+                prepareNewRound();
+                if (netMode === 'host') {
+                    broadcastMsg({ type: 'startRound', catIdx: currentCategoryIndex, timeLeft: ROUND_DURATION, enterGame: true });
+                }
+                enterGameHUD();
+            });
+        }
+
+        function startHostingRoom() {
+            showLobbyError('');
+            if (typeof Peer === 'undefined') {
+                showLobbyError('PeerJS failed to load. Check your internet connection.');
+                return;
+            }
+            myPlayerName = (document.getElementById('player-name-input').value || 'Host').trim().slice(0, 16);
+            plotOwners[0] = { isHuman: true, peerId: 'host', name: myPlayerName, defaultName: 'YOU', color: '#facc15' };
+            netMode = 'host';
+            myPlotIndex = 0;
+            roomCode = 'VB-' + Math.floor(1000 + Math.random() * 9000);
+            try {
+                peer = new Peer(roomCode);
+            } catch (err) {
+                showLobbyError('Multiplayer (PeerJS WebSockets) is blocked inside the Canvas preview. Upload index.html to GitHub Pages to play online, or use Play Solo here!');
+                leaveRoom();
+                return;
+            }
+            peer.on('open', () => {
+                document.getElementById('lobby-main-view').classList.add('hidden');
+                document.getElementById('lobby-room-view').classList.remove('hidden');
+                document.getElementById('room-role-label').textContent = 'Hosting Room';
+                document.getElementById('room-code-display').textContent = roomCode;
+                document.getElementById('host-start-game-btn').classList.remove('hidden');
+                document.getElementById('client-waiting-msg').classList.add('hidden');
+                applyPlotOwnersToWorld();
+            });
+            peer.on('error', (err) => {
+                showLobbyError(`Room error: ${err.type || 'Could not host'}`);
+                leaveRoom();
+            });
+            peer.on('connection', (conn) => {
+                conn.on('open', () => {
+                    const freeIdx = plotOwners.findIndex((o, i) => i > 0 && !o.isHuman);
+                    if (freeIdx === -1) {
+                        conn.send({ type: 'roomFull' });
+                        setTimeout(() => conn.close(), 300);
+                        return;
+                    }
+                    conn.on('data', (data) => handleHostIncoming(conn, data, freeIdx));
+                    conn.on('close', () => handleClientDisconnect(conn.peer));
+                });
+            });
+        }
+
+        function handleHostIncoming(conn, data, assignedIdx) {
+            if (!data || !data.type) return;
+            if (data.type === 'hello') {
+                const name = (data.name || 'Friend').slice(0, 16);
+                plotOwners[assignedIdx] = {
+                    isHuman: true,
+                    peerId: conn.peer,
+                    name,
+                    defaultName: plotOwners[assignedIdx].defaultName,
+                    color: plotOwners[assignedIdx].color
+                };
+                clientConns.set(conn.peer, { conn, slotIndex: assignedIdx, name });
+                applyPlotOwnersToWorld();
+
+                conn.send({
+                    type: 'welcome',
+                    slotIndex: assignedIdx,
+                    roomCode,
+                    plotOwners,
+                    catIdx: currentCategoryIndex,
+                    timeLeft,
+                    gameState
+                });
+                broadcastMsg({ type: 'lobbyState', plotOwners }, conn.peer);
+            } else if (data.type === 'place') {
+                const plot = PLOTS[data.plot];
+                if (plot && placeBlock(plot.id, data.x, data.y, data.z, data.color, true)) {
+                    broadcastMsg(data, conn.peer);
+                }
+            } else if (data.type === 'break') {
+                const plot = PLOTS[data.plot];
+                if (plot && breakBlock(plot.id, data.x, data.y, data.z)) {
+                    broadcastMsg(data, conn.peer);
+                }
+            } else if (data.type === 'pos') {
+                const plot = PLOTS[data.plot];
+                if (plot && remotePosTargets[plot.id]) {
+                    remotePosTargets[plot.id].set(data.x, data.y - 1.1, data.z);
+                    const av = botAvatars[plot.id];
+                    if (av) av.targetYaw = data.yaw;
+                }
+                broadcastMsg(data, conn.peer);
+            }
+        }
+
+        function handleClientDisconnect(peerId) {
+            const info = clientConns.get(peerId);
+            if (!info) return;
+            clientConns.delete(peerId);
+            const idx = info.slotIndex;
+            if (plotOwners[idx]) {
+                plotOwners[idx].isHuman = false;
+                plotOwners[idx].peerId = null;
+                plotOwners[idx].name = plotOwners[idx].defaultName;
+            }
+            applyPlotOwnersToWorld();
+            broadcastMsg({ type: 'lobbyState', plotOwners });
+        }
+
+        function joinHostedRoom() {
+            showLobbyError('');
+            if (typeof Peer === 'undefined') {
+                showLobbyError('PeerJS failed to load. Check your internet connection.');
+                return;
+            }
+            const code = (document.getElementById('join-code-input').value || '').trim().toUpperCase();
+            if (!code) {
+                showLobbyError('Enter a room code (e.g. VB-1234).');
+                return;
+            }
+            try {
+                peer = new Peer();
+            } catch (err) {
+                showLobbyError('Multiplayer (PeerJS WebSockets) is blocked inside the Canvas preview. Upload index.html to GitHub Pages to play online, or use Play Solo here!');
+                leaveRoom();
+                return;
+            }
+            peer.on('open', () => {
+                hostConn = peer.connect(code, { reliable: true });
+                hostConn.on('open', () => {
+                    hostConn.send({ type: 'hello', name: myPlayerName });
+                });
+                hostConn.on('data', handleClientIncoming);
+                hostConn.on('close', () => {
+                    showLobbyError('Disconnected from host.');
+                    leaveRoom();
+                });
+                hostConn.on('error', () => {
+                    showLobbyError('Could not connect to room code.');
+                    leaveRoom();
+                });
+            });
+            peer.on('error', () => {
+                showLobbyError('Could not find that room code.');
+                leaveRoom();
+            });
+        }
+
+        function handleClientIncoming(data) {
+            if (!data || !data.type) return;
+            if (data.type === 'roomFull') {
+                showLobbyError('That room is already full (4/4 players).');
+                leaveRoom();
+            } else if (data.type === 'welcome') {
+                myPlotIndex = data.slotIndex;
+                plotOwners = data.plotOwners;
+                document.getElementById('lobby-main-view').classList.add('hidden');
+                document.getElementById('lobby-room-view').classList.remove('hidden');
+                document.getElementById('room-role-label').textContent = 'Joined Room';
+                document.getElementById('room-code-display').textContent = data.roomCode;
+                document.getElementById('host-start-game-btn').classList.add('hidden');
+                document.getElementById('client-waiting-msg').classList.remove('hidden');
+                applyPlotOwnersToWorld();
+                if (data.gameState === 'playing') {
+                    prepareNewRound(data.catIdx);
+                    timeLeft = data.timeLeft;
+                    enterGameHUD();
+                }
+            } else if (data.type === 'lobbyState') {
+                plotOwners = data.plotOwners;
+                applyPlotOwnersToWorld();
+            } else if (data.type === 'startRound') {
+                prepareNewRound(data.catIdx);
+                timeLeft = data.timeLeft || ROUND_DURATION;
+                if (data.enterGame || gameState === 'results') {
+                    enterGameHUD();
+                }
+            } else if (data.type === 'timer') {
+                timeLeft = data.timeLeft;
+                updateTimerUI();
+            } else if (data.type === 'place') {
+                const plot = PLOTS[data.plot];
+                if (plot) placeBlock(plot.id, data.x, data.y, data.z, data.color, true);
+            } else if (data.type === 'break') {
+                const plot = PLOTS[data.plot];
+                if (plot) breakBlock(plot.id, data.x, data.y, data.z);
+            } else if (data.type === 'pos') {
+                const plot = PLOTS[data.plot];
+                if (plot && data.plot !== myPlotIndex && remotePosTargets[plot.id]) {
+                    remotePosTargets[plot.id].set(data.x, data.y - 1.1, data.z);
+                    const av = botAvatars[plot.id];
+                    if (av) av.targetYaw = data.yaw;
+                }
+            } else if (data.type === 'startJudge') {
+                startJudgeShowcase(data.results);
+            }
+        }
+
+        function leaveRoom() {
+            if (hostConn) { try { hostConn.close(); } catch (e) {} hostConn = null; }
+            clientConns.forEach(info => { try { info.conn.close(); } catch (e) {} });
+            clientConns.clear();
+            if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+            netMode = 'solo';
+            myPlotIndex = 0;
+            roomCode = '';
+            document.getElementById('lobby-room-view').classList.add('hidden');
+            document.getElementById('lobby-main-view').classList.remove('hidden');
+            updateNetBadge();
+        }
+
+        /* =====================================================================
+           JUDGE BOT SHOWCASE
+           ===================================================================== */
+        function evaluatePlot(plot) {
+            const map = plotData[plot.id];
+            const totalBlocks = map.size;
+            const uniqueTypes = new Set(map.values()).size;
+            let matching = 0;
+            map.forEach(id => { if (currentCategory.preferred.includes(id)) matching++; });
+
+            const colorScore = totalBlocks > 0 ? Math.min(40, Math.round((matching / totalBlocks) * 35 + Math.min(5, uniqueTypes))) : 0;
+            const detailScore = Math.min(40, Math.round(totalBlocks * 0.55 + uniqueTypes * 3.2));
+            const creativityBonus = totalBlocks > 0 ? Math.floor(8 + Math.random() * 13) : 2;
+            const total = Math.min(100, colorScore + detailScore + creativityBonus);
+
+            let comment = totalBlocks === 0
+                ? "Very minimalist! (No blocks placed!)"
+                : total >= 80
+                    ? `Incredible ${currentCategory.name}! Amazing colors and detail!`
+                    : total >= 60
+                        ? `Super creative ${currentCategory.name}—great block variety!`
+                        : `Fun start on the ${currentCategory.name}! Try adding more blocks next round.`;
+
+            return { plot, totalBlocks, uniqueTypes, colorScore, detailScore, creativityBonus, total, comment };
+        }
+
+        function startJudgeShowcase(syncedResults = null) {
+            gameState = 'judging';
+            if (isPaletteOpen) togglePalette(false);
+            if (isCatModalOpen) toggleCategoryModal(false);
+            if (document.pointerLockElement) document.exitPointerLock();
+            document.getElementById('crosshair').classList.add('hidden');
+            document.getElementById('hud-tip').classList.add('hidden');
+            document.getElementById('fly-charge-wrap').classList.add('hidden');
+            document.getElementById('judge-banner').classList.remove('hidden');
+
+            showcaseResults = syncedResults ? syncedResults.map(r => ({
+                ...r,
+                plot: PLOTS.find(p => p.id === (r.plot.id || r.plotId)) || PLOTS[0]
+            })) : PLOTS.map(evaluatePlot);
+            showcaseIndex = 0;
+            showcaseTimer = 0;
+            updateShowcaseBanner();
+        }
+
+        function updateShowcaseBanner() {
+            const res = showcaseResults[showcaseIndex];
+            if (!res) return;
+            document.getElementById('judge-banner-name').textContent = `${res.plot.name} — ${res.total}/100 pts`;
+            document.getElementById('judge-banner-comment').textContent = `"${res.comment}"`;
+        }
+
+        function showFinalScoreboard() {
+            gameState = 'results';
+            document.getElementById('judge-banner').classList.add('hidden');
+            document.getElementById('scoreboard-theme').textContent = `Category #${currentCategoryIndex + 1}: ${currentCategory.name}`;
+
+            const sorted = [...showcaseResults].sort((a, b) => b.total - a.total);
+            const list = document.getElementById('scoreboard-list');
+            list.innerHTML = '';
+
+            sorted.forEach((res, idx) => {
+                const badge = idx === 0 ? '1st' : idx === 1 ? '2nd' : idx === 2 ? '3rd' : '4th';
+                const row = document.createElement('div');
+                row.className = `p-3.5 rounded-2xl border ${idx === 0 ? 'bg-amber-500/20 border-amber-400' : 'bg-slate-800/85 border-white/10'} flex flex-col sm:flex-row sm:items-center justify-between gap-2`;
+                row.innerHTML = `
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-extrabold uppercase px-2 py-0.5 rounded-full ${idx === 0 ? 'bg-amber-400 text-slate-950' : 'bg-slate-700 text-white'}">${badge}</span>
+                            <span class="game-title-font text-lg font-bold" style="color:${res.plot.color}">${res.plot.name}</span>
+                        </div>
+                        <div class="text-xs text-slate-300 mt-1">"${res.comment}"</div>
+                        <div class="text-[11px] text-sky-300 mt-1">
+                            Blocks: ${res.totalBlocks} • Variety: ${res.uniqueTypes} • Color: ${res.colorScore} • Detail: ${res.detailScore} • Creativity: +${res.creativityBonus}
+                        </div>
+                    </div>
+                    <div class="game-title-font text-3xl font-bold text-white tabular-nums sm:text-right">${res.total}<span class="text-sm text-slate-400">/100</span></div>
+                `;
+                list.appendChild(row);
+            });
+
+            document.getElementById('scoreboard-modal').classList.remove('hidden');
+        }
+
+        /* =====================================================================
+           MAIN LOOP
+           ===================================================================== */
+        function updatePlayer(dt) {
+            if (gameState !== 'playing' || isPaletteOpen || isCatModalOpen) return;
+
+            const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+            const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+            const move = new THREE.Vector3();
+
+            if (keys['KeyW'] || keys['ArrowUp']) move.add(forward);
+            if (keys['KeyS'] || keys['ArrowDown']) move.sub(forward);
+            if (keys['KeyD'] || keys['ArrowRight']) move.add(right);
+            if (keys['KeyA'] || keys['ArrowLeft']) move.sub(right);
+            if (move.lengthSq() > 0) move.normalize();
+
+            playerPos.addScaledVector(move, (isFlying ? 11.5 : 7.5) * dt);
+
+            if (keys['Space'] && !isFlying) {
+                spaceHoldTime += dt;
+                if (spaceHoldTime > 0.2) {
+                    document.getElementById('fly-charge-wrap').classList.remove('hidden');
+                    document.getElementById('fly-charge-bar').style.width = `${Math.min(1, spaceHoldTime / FLY_HOLD_DURATION) * 100}%`;
+                }
+                if (spaceHoldTime >= FLY_HOLD_DURATION) {
+                    isFlying = true;
+                    spaceHoldTime = 0;
+                    document.getElementById('fly-charge-wrap').classList.add('hidden');
+                    document.getElementById('flight-indicator').classList.remove('hidden');
+                }
+            }
+
+            if (isFlying) {
+                let vy = 0;
+                if (keys['Space']) vy += 8.0;
+                if (keys['ShiftLeft'] || keys['ShiftRight']) vy -= 8.0;
+                playerPos.y = Math.max(1.8, Math.min(28, playerPos.y + vy * dt));
+            } else {
+                if (keys['Space'] && onGround) {
+                    playerVel.y = 7.8;
+                    onGround = false;
+                }
+                playerVel.y -= 20.0 * dt;
+                playerPos.y += playerVel.y * dt;
+                if (playerPos.y <= 1.8) {
+                    playerPos.y = 1.8;
+                    playerVel.y = 0;
+                    onGround = true;
+                }
+            }
+
+            playerPos.x = Math.max(-24, Math.min(24, playerPos.x));
+            playerPos.z = Math.max(-24, Math.min(24, playerPos.z));
+
+            camera.position.copy(playerPos);
+            camera.rotation.set(pitch, yaw, 0);
+
+            if (netMode !== 'solo') {
+                netPosTimer += dt;
+                if (netPosTimer >= 0.08) {
+                    netPosTimer = 0;
+                    sendNetEvent({ type: 'pos', plot: myPlotIndex, x: playerPos.x, y: playerPos.y, z: playerPos.z, yaw });
+                }
+            }
+        }
+
+        function updateBots(dt) {
+            PLOTS.forEach((plot, idx) => {
+                if (idx === myPlotIndex) return;
+                const avatar = botAvatars[plot.id];
+                if (!avatar) return;
+
+                const isRemoteHuman = plotOwners[idx].isHuman;
+                const target = isRemoteHuman ? remotePosTargets[plot.id] : avatar.targetPos;
+                avatar.group.position.lerp(target, Math.min(1, dt * (isRemoteHuman ? 8.0 : 4.5)));
+                avatar.bobPhase += dt * 4.5;
+                if (!isRemoteHuman) {
+                    avatar.group.position.y += Math.sin(avatar.bobPhase) * 0.008;
+                    const dx = avatar.targetPos.x - avatar.group.position.x;
+                    const dz = avatar.targetPos.z - avatar.group.position.z;
+                    if (Math.hypot(dx, dz) > 0.15) avatar.group.rotation.y = Math.atan2(dx, dz);
+                } else {
+                    avatar.group.rotation.y = avatar.targetYaw || 0;
+                }
+
+                if (avatar.swingTimer > 0) {
+                    avatar.swingTimer -= dt;
+                    avatar.rightArm.rotation.x = -Math.sin(avatar.swingTimer * 22) * 1.4;
+                } else {
+                    avatar.rightArm.rotation.x = Math.sin(avatar.bobPhase) * 0.18;
+                }
+                avatar.leftArm.rotation.x = -Math.sin(avatar.bobPhase) * 0.18;
+                avatar.leftLeg.rotation.x = Math.sin(avatar.bobPhase) * 0.25;
+                avatar.rightLeg.rotation.x = -Math.sin(avatar.bobPhase) * 0.25;
+            });
+
+            if (netMode !== 'client' && (gameState === 'playing' || gameState === 'menu')) {
+                botBuildTimer += dt;
+                if (botBuildTimer >= (gameState === 'menu' ? 1.8 : 1.35)) {
+                    botBuildTimer = 0;
+                    PLOTS.forEach((bot, idx) => {
+                        if (plotOwners[idx].isHuman) return;
+                        const q = botQueues[bot.id];
+                        if (q && q.length > 0) {
+                            const b = q.shift();
+                            placeBlock(bot.id, b.x, b.y, b.z, b.blockId, true);
+                            if (netMode === 'host') {
+                                broadcastMsg({ type: 'place', plot: idx, x: b.x, y: b.y, z: b.z, color: b.blockId });
+                            }
+                            const avatar = botAvatars[bot.id];
+                            if (avatar) {
+                                avatar.targetPos.set(b.x + 0.5, b.y + 1.25, b.z + 1.15);
+                                avatar.swingTimer = 0.45;
+                            }
+                        }
+                    });
+                }
+            }
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.life -= dt;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    particles.splice(i, 1);
+                } else {
+                    p.vel.y -= 9.5 * dt;
+                    p.mesh.position.addScaledVector(p.vel, dt);
+                    p.mesh.scale.setScalar(Math.max(0.01, p.life * 2));
+                }
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.05, clock.getDelta());
+
+            if (gameState === 'playing') {
+                updatePlayer(dt);
+                updateBots(dt);
+                if (netMode !== 'client') {
+                    timeLeft -= dt;
+                    updateTimerUI();
+                    if (netMode === 'host') {
+                        netTimerSync += dt;
+                        if (netTimerSync >= 1.0) {
+                            netTimerSync = 0;
+                            broadcastMsg({ type: 'timer', timeLeft });
+                        }
+                    }
+                    if (timeLeft <= 0) {
+                        startJudgeShowcase();
+                        if (netMode === 'host') broadcastMsg({ type: 'startJudge', results: showcaseResults });
+                    }
+                }
+            } else if (gameState === 'judging') {
+                updateBots(dt);
+                showcaseTimer += dt;
+                const res = showcaseResults[showcaseIndex];
+                if (res) {
+                    const angle = showcaseTimer * 1.1;
+                    camera.position.set(res.plot.cx + Math.cos(angle) * 11, 8.5, res.plot.cz + Math.sin(angle) * 11);
+                    camera.lookAt(res.plot.cx, 3.0, res.plot.cz);
+                }
+                if (showcaseTimer >= 3.2) {
+                    showcaseTimer = 0;
+                    showcaseIndex++;
+                    if (showcaseIndex >= showcaseResults.length) showFinalScoreboard();
+                    else updateShowcaseBanner();
+                }
+            } else {
+                updateBots(dt);
+                const t = performance.now() * 0.00025;
+                camera.position.set(Math.cos(t) * 23, 15, Math.sin(t) * 23);
+                camera.lookAt(0, 2.5, 0);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
